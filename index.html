@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Movie Night Concierge</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .question-card {
+            transition: transform 0.5s ease, opacity 0.5s ease;
+            will-change: transform, opacity;
+        }
+        .question-card.hidden-left {
+            transform: translateX(-100%);
+            opacity: 0;
+            position: absolute;
+        }
+        .question-card.hidden-right {
+            transform: translateX(100%);
+            opacity: 0;
+            position: absolute;
+        }
+        .option-btn {
+            transition: background-color 0.2s ease, transform 0.2s ease;
+        }
+        .option-btn:hover {
+            transform: translateY(-2px);
+        }
+        .option-btn.selected {
+            background-color: #4f46e5; /* Indigo 600 */
+            color: white;
+            border-color: #4f46e5;
+        }
+        .loader {
+            border: 4px solid #4b5563; /* gray-600 */
+            border-radius: 50%;
+            border-top: 4px solid #6366f1; /* indigo-500 */
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white flex items-center justify-center min-h-screen p-4">
+
+    <div id="app-container" class="w-full max-w-2xl mx-auto">
+        <!-- Questions will be rendered here -->
+    </div>
+
+    <script>
+        // --- API Configuration ---
+        const apiKey = "44a659b29acd53c0c78ed67101d83549";
+        const apiUrlBase = "https://api.themoviedb.org/3";
+        const imageBaseUrl = "https://image.tmdb.org/t/p/w500";
+
+        // --- Application State ---
+        let currentQuestionIndex = 0;
+        const userAnswers = {};
+
+        // --- Questionnaire Definition ---
+        const questions = [
+            {
+                key: 'genre',
+                text: "Let's start with the basics. What genre are you in the mood for?",
+                type: 'multiple',
+                options: [
+                    { text: 'Sci-Fi', value: '878' },
+                    { text: 'Thriller', value: '53' },
+                    { text: 'Mind-Bending', value: '9648' }, // Mystery
+                    { text: 'Character-Driven Drama', value: '18' },
+                    { text: 'Dark Comedy', value: '35' },
+                    { text: 'Action', value: '28' }
+                ]
+            },
+            {
+                key: 'vibe',
+                text: "What's the 'vibe' for tonight?",
+                type: 'single',
+                options: [
+                    { text: 'Dark & Gritty', value: 'crime,film-noir' },
+                    { text: 'Uplifting & Heartwarming', value: 'family,feel-good' },
+                    { text: 'Visually Stunning', value: 'cinematography,art-house' },
+                    { text: 'Fast-Paced & Exciting', value: 'action,adventure' },
+                ]
+            },
+            {
+                key: 'actor',
+                text: "Who's an actor you love? We'll find movies with them or similar actors.",
+                type: 'text',
+                placeholder: 'e.g., Jake Gyllenhaal'
+            },
+            {
+                key: 'decade',
+                text: "Any particular decade you're feeling?",
+                type: 'single',
+                options: [
+                    { text: 'Modern (2010s-Now)', value: { gte: '2010-01-01', lte: new Date().getFullYear() + '-12-31' } },
+                    { text: '2000s', value: { gte: '2000-01-01', lte: '2009-12-31' } },
+                    { text: '90s', value: { gte: '1990-01-01', lte: '1999-12-31' } },
+                    { text: 'Any is fine', value: null }
+                ]
+            }
+        ];
+
+        const appContainer = document.getElementById('app-container');
+
+        // --- Rendering Functions ---
+
+        function renderQuestion(index) {
+            const question = questions[index];
+            if (!question) {
+                renderLoading();
+                findMovies();
+                return;
+            }
+
+            let optionsHtml = '';
+            if (question.type === 'multiple' || question.type === 'single') {
+                optionsHtml = `<div class="grid grid-cols-2 gap-4">` + question.options.map(opt =>
+                    `<button class="option-btn bg-gray-800 border-2 border-gray-700 p-4 rounded-lg font-semibold" data-type="${question.type}" data-key="${question.key}" data-value='${JSON.stringify(opt.value)}'>${opt.text}</button>`
+                ).join('') + `</div>`;
+            } else if (question.type === 'text') {
+                optionsHtml = `<input type="text" id="text-input" class="w-full bg-gray-700 border border-gray-600 rounded-md px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="${question.placeholder}">`;
+            }
+
+            const cardHtml = `
+                <div id="q-card-${index}" class="question-card bg-gray-800 p-8 rounded-xl shadow-2xl w-full">
+                    <div class="text-center mb-6">
+                        <p class="text-indigo-400 font-semibold">Question ${index + 1} of ${questions.length}</p>
+                        <h2 class="text-2xl md:text-3xl font-bold mt-2">${question.text}</h2>
+                    </div>
+                    <div class="my-8">${optionsHtml}</div>
+                    <div class="flex justify-between mt-8">
+                        <button class="nav-btn bg-gray-700 hover:bg-gray-600 text-white font-bold py-2 px-6 rounded-lg" data-direction="-1" ${index === 0 ? 'disabled class="bg-gray-700 opacity-50 cursor-not-allowed text-white font-bold py-2 px-6 rounded-lg"' : ''}>Back</button>
+                        <button class="nav-btn bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-6 rounded-lg" data-direction="1">Next</button>
+                    </div>
+                </div>
+            `;
+            appContainer.innerHTML = cardHtml;
+            addEventListenersToCard(index);
+        }
+
+        function renderLoading() {
+            appContainer.innerHTML = `
+                <div class="text-center">
+                    <div class="loader mx-auto"></div>
+                    <h2 class="text-2xl font-bold mt-6">Analyzing your taste...</h2>
+                    <p class="text-gray-400 mt-2">Finding the perfect movie for your night in.</p>
+                </div>
+            `;
+        }
+        
+        function renderResults(movies) {
+             if (!movies || movies.length === 0) {
+                appContainer.innerHTML = `
+                    <div class="bg-gray-800 p-8 rounded-xl shadow-2xl text-center">
+                        <h2 class="text-2xl font-bold">No hidden gems found!</h2>
+                        <p class="text-gray-400 mt-2">Your taste is too specific even for us! Try adjusting your criteria.</p>
+                        <button id="restart-btn" class="mt-6 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-6 rounded-lg">Try Again</button>
+                    </div>
+                `;
+                document.getElementById('restart-btn').addEventListener('click', restart);
+                return;
+            }
+            
+            const movieCardsHtml = movies.map(movie => {
+                const posterUrl = movie.poster_path ? `${imageBaseUrl}${movie.poster_path}` : 'https://placehold.co/500x750/1a202c/ffffff?text=No+Image';
+                const streamingLinks = movie.providers && movie.providers.flatrate ? movie.providers.flatrate.map(p => p.provider_name).join(', ') : 'Not available for streaming';
+
+                return `
+                    <div class="bg-gray-800 rounded-lg overflow-hidden shadow-lg flex flex-col md:flex-row gap-6 p-6">
+                        <img src="${posterUrl}" alt="${movie.title}" class="w-full md:w-1/3 h-auto object-cover rounded-md">
+                        <div class="flex flex-col">
+                            <h3 class="text-2xl font-bold">${movie.title} (${movie.release_date.substring(0,4)})</h3>
+                            <p class="text-yellow-400 font-bold my-2">Rating: ${movie.vote_average.toFixed(1)} / 10</p>
+                            <p class="text-gray-300 text-sm mb-4 flex-grow">${movie.overview}</p>
+                            <p class="text-sm"><strong class="text-indigo-400">Stream on:</strong> ${streamingLinks}</p>
+                        </div>
+                    </div>
+                `;
+            }).join('<div class="my-6"></div>');
+
+            appContainer.innerHTML = `
+                 <div class="text-center mb-8">
+                    <h1 class="text-4xl font-extrabold">Your Curated Movie Night</h1>
+                    <p class="text-gray-400 mt-2">Based on your answers, here are 5 recommendations.</p>
+                </div>
+                ${movieCardsHtml}
+                <div class="text-center mt-8">
+                    <button id="restart-btn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-8 rounded-lg">Start Over</button>
+                </div>
+            `;
+            document.getElementById('restart-btn').addEventListener('click', restart);
+        }
+
+
+        // --- Logic & Event Handling ---
+
+        function addEventListenersToCard(index) {
+            const card = document.getElementById(`q-card-${index}`);
+            
+            // Navigation buttons
+            card.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    if (questions[index].type === 'text') {
+                        const input = document.getElementById('text-input');
+                        userAnswers[questions[index].key] = input.value;
+                    }
+                    
+                    const direction = parseInt(e.target.dataset.direction);
+                    navigate(direction);
+                });
+            });
+
+            // Option buttons
+            card.querySelectorAll('.option-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const { type, key, value } = e.currentTarget.dataset;
+                    const parsedValue = JSON.parse(value);
+                    
+                    if (type === 'single') {
+                        userAnswers[key] = parsedValue;
+                        // Visually select the button
+                        card.querySelectorAll('.option-btn').forEach(b => b.classList.remove('selected'));
+                        e.currentTarget.classList.add('selected');
+                    } else if (type === 'multiple') {
+                        if (!userAnswers[key]) userAnswers[key] = [];
+                        const index = userAnswers[key].indexOf(parsedValue);
+                        if (index > -1) {
+                            userAnswers[key].splice(index, 1);
+                            e.currentTarget.classList.remove('selected');
+                        } else {
+                            userAnswers[key].push(parsedValue);
+                            e.currentTarget.classList.add('selected');
+                        }
+                    }
+                });
+            });
+        }
+
+        function navigate(direction) {
+            const currentCard = document.getElementById(`q-card-${currentQuestionIndex}`);
+            const nextIndex = currentQuestionIndex + direction;
+
+            if (nextIndex < 0 || nextIndex > questions.length) return;
+
+            if (currentCard) {
+                currentCard.classList.add(direction > 0 ? 'hidden-left' : 'hidden-right');
+            }
+            
+            currentQuestionIndex = nextIndex;
+            
+            setTimeout(() => {
+                 renderQuestion(currentQuestionIndex);
+            }, 500); // Match transition duration
+        }
+
+        function restart() {
+            currentQuestionIndex = 0;
+            Object.keys(userAnswers).forEach(key => delete userAnswers[key]);
+            renderQuestion(0);
+        }
+
+        // --- API Fetching ---
+
+        async function findMovies() {
+            if (apiKey === "YOUR_API_KEY_HERE" || !apiKey) {
+                renderResults([]); // Will show an error message
+                return;
+            }
+
+            let actorId = null;
+            if (userAnswers.actor) {
+                try {
+                    const searchRes = await fetch(`${apiUrlBase}/search/person?api_key=${apiKey}&query=${encodeURIComponent(userAnswers.actor)}`);
+                    const searchData = await searchRes.json();
+                    if (searchData.results.length > 0) {
+                        actorId = searchData.results[0].id;
+                    }
+                } catch (error) {
+                    console.error("Actor search failed:", error);
+                }
+            }
+            
+            let apiUrl = `${apiUrlBase}/discover/movie?api_key=${apiKey}&language=en-US&sort_by=vote_average.desc&vote_count.gte=500&vote_average.gte=7&include_adult=false&page=1`;
+
+            if (userAnswers.genre && userAnswers.genre.length > 0) {
+                apiUrl += `&with_genres=${userAnswers.genre.join(',')}`;
+            }
+            if (userAnswers.decade) {
+                apiUrl += `&primary_release_date.gte=${userAnswers.decade.gte}&primary_release_date.lte=${userAnswers.decade.lte}`;
+            }
+            if (actorId) {
+                apiUrl += `&with_cast=${actorId}`;
+            }
+
+            try {
+                const response = await fetch(apiUrl);
+                const data = await response.json();
+                
+                let movies = data.results.slice(0, 10); // Get top 10 to ensure we find 5 with providers
+
+                // Fetch streaming providers for each movie
+                const moviesWithProviders = await Promise.all(
+                    movies.map(async movie => {
+                        const providerRes = await fetch(`${apiUrlBase}/movie/${movie.id}/watch/providers?api_key=${apiKey}`);
+                        const providerData = await providerRes.json();
+                        movie.providers = providerData.results['US']; // Change 'US' for other regions
+                        return movie;
+                    })
+                );
+
+                const finalMovies = moviesWithProviders.filter(m => m.providers && m.providers.flatrate).slice(0, 5);
+                
+                renderResults(finalMovies);
+
+            } catch (error) {
+                console.error("Error fetching movies:", error);
+                renderResults([]);
+            }
+        }
+
+
+        // --- Initial Load ---
+        window.onload = () => {
+            renderQuestion(currentQuestionIndex);
+        };
+    </script>
+</body>
+</html>
